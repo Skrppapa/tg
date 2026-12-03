@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Мои цели</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --text: #f8fafc;
+      --border: rgba(148, 163, 184, 0.14);
+    }
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      transition: transform 0.12s ease;
+    }
+    .card:active { transform: scale(0.99); }
+    .glass-bar {
+      background: rgba(15, 23, 42, 0.88);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-top: 1px solid var(--border);
+    }
+    .sheet-backdrop {
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
+    }
+    .sheet {
+      background: #172033;
+      border-top: 1px solid var(--border);
+      animation: slideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.6; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+  </style>
+</head>
+<body class="min-h-screen pb-40">
+
+  <!-- Шапка -->
+  <header class="px-4 pt-5 pb-3 max-w-lg mx-auto">
+    <div class="flex items-center justify-between mb-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <p class="text-xs uppercase tracking-wider text-slate-400 font-medium">Распределение банка</p>
+          <span id="storage-badge" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/60">...</span>
+        </div>
+        <h1 class="text-xl font-bold tracking-tight mt-0.5">Мои задачи</h1>
+      </div>
+      <span id="count-badge" class="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700/60 tabular">
+        0 задач
+      </span>
+    </div>
+
+    <!-- Полоса пропорций -->
+    <div id="distribution-bar" class="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden flex gap-0.5 p-0.5"></div>
+
+    <!-- Блок сверки с фактическим балансом в банке -->
+    <div
+      onclick="openBankModal()"
+      class="mt-3 px-3.5 py-2.5 rounded-xl bg-slate-800/60 border border-slate-700/50 flex items-center justify-between cursor-pointer active:scale-[0.99] transition"
+    >
+      <div class="text-xs text-slate-400">
+        <span>Баланс в банке:</span>
+        <span id="bank-balance-text" class="text-slate-200 font-semibold ml-1 tabular">не указан</span>
+      </div>
+      <div id="bank-diff-badge" class="text-xs font-semibold tabular text-blue-400">
+        Указать
+      </div>
+    </div>
+  </header>
+
+  <!-- Индикатор загрузки -->
+  <div id="loading-state" class="px-4 py-12 text-center text-sm text-slate-400">
+    Загрузка данных...
+  </div>
+
+  <!-- Список задач -->
+  <main id="buckets-list" class="px-4 space-y-3 max-w-lg mx-auto mt-1"></main>
+
+  <!-- Пустое состояние -->
+  <div id="empty-state" class="hidden px-6 py-14 text-center max-w-lg mx-auto">
+    <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-slate-800/80 border border-slate-700/60 flex items-center justify-center text-2xl">
+      💳
+    </div>
+    <h2 class="text-base font-semibold text-slate-200">Список задач пуст</h2>
+    <p class="text-sm text-slate-400 mt-1">Добавьте первую задачу, чтобы видеть структуру накоплений на счёте.</p>
+  </div>
+
+  <!-- Фиксированный футер с итогом -->
+  <footer class="fixed bottom-0 inset-x-0 glass-bar z-30">
+    <div class="max-w-lg mx-auto px-4 py-3.5 flex items-center justify-between gap-4">
+      <div>
+        <div class="text-xs text-slate-400 font-medium">Всего по задачам</div>
+        <div id="total-amount" class="text-2xl font-bold tracking-tight tabular text-white">0 ₽</div>
+      </div>
+      <button
+        onclick="openCreateModal()"
+        class="px-5 py-3 rounded-2xl bg-blue-500 hover:bg-blue-400 active:scale-95 transition text-white font-semibold text-sm shadow-lg shadow-blue-500/25 flex items-center gap-1.5"
+      >
+        <span class="text-lg leading-none">+</span>
+        <span>Задача</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- Модальное окно задачи (Bottom Sheet) -->
+  <div id="modal-overlay" class="hidden fixed inset-0 z-50 sheet-backdrop flex items-end justify-center" onclick="if(event.target === this) closeModal()">
+    <div class="sheet w-full max-w-lg rounded-t-3xl p-5 pb-7 space-y-4">
+      <div class="w-10 h-1 bg-slate-600/70 rounded-full mx-auto -mt-1"></div>
+
+      <div class="flex items-center justify-between">
+        <h3 id="modal-title" class="text-lg font-bold">Новая задача</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white p-1 text-xl leading-none">&times;</button>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1.5">Название задачи</label>
+        <input
+          id="input-name"
+          type="text"
+          maxlength="80"
+          placeholder="Например: Подушка безопасности"
+          class="w-full px-3.5 py-3 rounded-xl bg-slate-900/90 border border-slate-700/80 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 text-sm"
+        />
+      </div>
+
+      <div id="mode-switch" class="hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-800">
+        <button id="tab-set" type="button" onclick="setAmountMode('set')" class="py-2 rounded-lg text-xs font-semibold transition">Точная сумма</button>
+        <button id="tab-delta" type="button" onclick="setAmountMode('delta')" class="py-2 rounded-lg text-xs font-semibold transition">Пополнить / Снять</button>
+      </div>
+
+      <div>
+        <label id="amount-label" class="block text-xs text-slate-400 mb-1.5">Сумма (₽)</label>
+        <input
+          id="input-amount"
+          type="text"
+          inputmode="decimal"
+          placeholder="20000"
+          class="w-full px-3.5 py-3 rounded-xl bg-slate-900/90 border border-slate-700/80 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 text-lg font-semibold tabular"
+        />
+        <p id="delta-hint" class="hidden text-xs text-slate-400 mt-1.5">Введите число для пополнения или с минусом (например, -2500) для списания.</p>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-2">Цвет маркера</label>
+        <div id="color-picker" class="flex gap-2.5 flex-wrap"></div>
+      </div>
+
+      <div class="flex gap-2.5 pt-2">
+        <button
+          id="btn-delete"
+          type="button"
+          onclick="deleteCurrentBucket()"
+          class="hidden px-4 py-3.5 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-500/30 font-semibold text-sm active:scale-95 transition"
+        >
+          Удалить
+        </button>
+        <button
+          type="button"
+          onclick="saveModal()"
+          class="flex-1 py-3.5 rounded-xl bg-blue-500 hover:bg-blue-400 text-white font-semibold text-sm shadow-lg shadow-blue-500/20 active:scale-95 transition"
+        >
+          Сохранить
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно сверки баланса банка -->
+  <div id="bank-modal" class="hidden fixed inset-0 z-50 sheet-backdrop flex items-end justify-center" onclick="if(event.target === this) closeBankModal()">
+    <div class="sheet w-full max-w-lg rounded-t-3xl p-5 pb-7 space-y-4">
+      <div class="w-10 h-1 bg-slate-600/70 rounded-full mx-auto -mt-1"></div>
+      <div class="flex items-center justify-between">
+        <h3 class="text-lg font-bold">Баланс в банке</h3>
+        <button onclick="closeBankModal()" class="text-slate-400 hover:text-white p-1 text-xl leading-none">&times;</button>
+      </div>
+      <p class="text-xs text-slate-400">Введите общую сумму на счёте из приложения банка, чтобы увидеть расхождение с задачами.</p>
+      <input
+        id="input-bank-balance"
+        type="text"
+        inputmode="decimal"
+        placeholder="35000"
+        class="w-full px-3.5 py-3 rounded-xl bg-slate-900/90 border border-slate-700/80 text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 text-lg font-semibold tabular"
+      />
+      <div class="flex gap-2.5 pt-1">
+        <button type="button" onclick="clearBankBalance()" class="px-4 py-3.5 rounded-xl bg-slate-800 text-slate-300 font-semibold text-sm active:scale-95 transition">
+          Сбросить
+        </button>
+        <button type="button" onclick="saveBankBalance()" class="flex-1 py-3.5 rounded-xl bg-blue-500 hover:bg-blue-400 text-white font-semibold text-sm active:scale-95 transition">
+          Сохранить
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast уведомление -->
+  <div id="toast" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-rose-600 text-white text-xs font-medium shadow-xl"></div>
+
+  <script>
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      tg.setHeaderColor?.('#0f172a');
+      tg.setBackgroundColor?.('#0f172a');
+    }
+
+    // Определяем доступность Telegram CloudStorage (работает внутри Telegram >= 6.9)
+    const isCloudAvailable = Boolean(
+      tg && tg.initData && tg.CloudStorage && tg.isVersionAtLeast?.('6.9')
+    );
+
+    const BUCKET_PREFIX = 'b_';
+    const BANK_KEY = 'meta_bank_kopecks';
+
+    // Единый адаптер хранилища: Telegram CloudStorage с автооткатом на localStorage для браузера
+    const storage = {
+      getKeys() {
+        if (!isCloudAvailable) {
+          return Promise.resolve(Object.keys(localStorage));
+        }
+        return new Promise((resolve, reject) => {
+          tg.CloudStorage.getKeys((err, keys) => err ? reject(err) : resolve(keys || []));
+        });
+      },
+      getItems(keys) {
+        if (!keys.length) return Promise.resolve({});
+        if (!isCloudAvailable) {
+          const out = {};
+          keys.forEach(k => {
+            const v = localStorage.getItem(k);
+            if (v !== null) out[k] = v;
+          });
+          return Promise.resolve(out);
+        }
+        // Запрашиваем пачками по 50 ключей для надёжности
+        const chunks = [];
+        for (let i = 0; i < keys.length; i += 50) {
+          chunks.push(keys.slice(i, i + 50));
+        }
+        return Promise.all(chunks.map(chunk => new Promise((resolve, reject) => {
+          tg.CloudStorage.getItems(chunk, (err, vals) => err ? reject(err) : resolve(vals || {}));
+        }))).then(results => Object.assign({}, ...results));
+      },
+      setItem(key, value) {
+        if (!isCloudAvailable) {
+          localStorage.setItem(key, value);
+          return Promise.resolve();
+        }
+        return new Promise((resolve, reject) => {
+          tg.CloudStorage.setItem(key, value, (err) => err ? reject(err) : resolve());
+        });
+      },
+      removeItem(key) {
+        if (!isCloudAvailable) {
+          localStorage.removeItem(key);
+          return Promise.resolve();
+        }
+        return new Promise((resolve, reject) => {
+          tg.CloudStorage.removeItem(key, (err) => err ? reject(err) : resolve());
+        });
+      }
+    };
+
+    const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#ef4444'];
+    let items = [];
+    let bankBalanceKopecks = null;
+    let editingId = null;
+    let selectedColor = COLORS[0];
+    let amountMode = 'set';
+
+    function haptic(type = 'light') {
+      tg?.HapticFeedback?.impactOccurred?.(type);
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    function formatRub(kopecks, showPlus = false) {
+      const sign = kopecks < 0 ? '−' : (showPlus && kopecks > 0 ? '+' : '');
+      const absKopecks = Math.abs(kopecks);
+      const rub = absKopecks / 100;
+      const hasKopecks = absKopecks % 100 !== 0;
+      return sign + new Intl.NumberFormat('ru-RU', {
+        minimumFractionDigits: hasKopecks ? 2 : 0,
+        maximumFractionDigits: 2,
+      }).format(rub) + ' ₽';
+    }
+
+    function parseRubToKopecks(raw) {
+      const normalized = String(raw).replace(/\s+/g, '').replace(',', '.');
+      if (normalized === '' || normalized === '-' || normalized === '+') return null;
+      const num = Number(normalized);
+      if (!Number.isFinite(num)) return null;
+      return Math.round(num * 100);
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      setTimeout(() => el.classList.add('hidden'), 2800);
+    }
+
+    function plural(n, forms) {
+      const mod10 = n % 10, mod100 = n % 100;
+      if (mod10 === 1 && mod100 !== 11) return forms[0];
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return forms[1];
+      return forms[2];
+    }
+
+    function render() {
+      const list = document.getElementById('buckets-list');
+      const empty = document.getElementById('empty-state');
+      const totalEl = document.getElementById('total-amount');
+      const countEl = document.getElementById('count-badge');
+      const barEl = document.getElementById('distribution-bar');
+
+      const totalKopecks = items.reduce((sum, i) => sum + i.amount_kopecks, 0);
+      totalEl.textContent = formatRub(totalKopecks);
+      countEl.textContent = `${items.length} ${plural(items.length, ['задача', 'задачи', 'задач'])}`;
+
+      // Блок сверки с банком
+      const bankText = document.getElementById('bank-balance-text');
+      const diffBadge = document.getElementById('bank-diff-badge');
+      if (bankBalanceKopecks === null) {
+        bankText.textContent = 'не указан';
+        diffBadge.textContent = 'Указать';
+        diffBadge.className = 'text-xs font-semibold tabular text-blue-400';
+      } else {
+        bankText.textContent = formatRub(bankBalanceKopecks);
+        const diff = bankBalanceKopecks - totalKopecks;
+        if (diff === 0) {
+          diffBadge.textContent = '✓ Сходится';
+          diffBadge.className = 'text-xs font-semibold tabular text-emerald-400';
+        } else if (diff > 0) {
+          diffBadge.textContent = `${formatRub(diff, true)} свободно`;
+          diffBadge.className = 'text-xs font-semibold tabular text-amber-400';
+        } else {
+          diffBadge.textContent = `${formatRub(diff)} сверх банка`;
+          diffBadge.className = 'text-xs font-semibold tabular text-rose-400';
+        }
+      }
+
+      if (items.length === 0) {
+        list.innerHTML = '';
+        barEl.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+
+      empty.classList.add('hidden');
+
+      barEl.innerHTML = items
+        .filter(i => i.amount_kopecks > 0)
+        .map(i => {
+          const pct = totalKopecks > 0 ? (i.amount_kopecks / totalKopecks) * 100 : 0;
+          return `<div style="width:${pct}%; background:${i.color}" class="h-full rounded-full transition-all duration-300"></div>`;
+        })
+        .join('');
+
+      list.innerHTML = items.map(item => {
+        const pct = totalKopecks > 0
+          ? Math.round((item.amount_kopecks / totalKopecks) * 100)
+          : 0;
+
+        return `
+          <div class="card rounded-2xl p-4">
+            <div class="flex items-start justify-between gap-3 cursor-pointer" onclick="openEditModal('${item.id}')">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-3 h-3 rounded-full shrink-0" style="background:${item.color}; box-shadow: 0 0 10px ${item.color}88"></span>
+                <div class="min-w-0">
+                  <div class="font-semibold text-[15px] text-slate-100 truncate">${escapeHtml(item.name)}</div>
+                  <div class="text-xs text-slate-400 mt-0.5 tabular">${pct}% от общей суммы</div>
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <div class="text-lg font-bold text-white tabular">${formatRub(item.amount_kopecks)}</div>
+              </div>
+            </div>
+
+            <div class="mt-3.5 pt-3 border-t border-slate-700/40 flex items-center justify-between gap-1.5">
+              <div class="flex gap-1.5 flex-wrap">
+                <button onclick="quickDelta('${item.id}', -100000)" class="px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-rose-300 text-xs font-semibold tabular active:scale-95 transition">−1 000</button>
+                <button onclick="quickDelta('${item.id}', 100000)" class="px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-emerald-300 text-xs font-semibold tabular active:scale-95 transition">+1 000</button>
+                <button onclick="quickDelta('${item.id}', 500000)" class="px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-emerald-300 text-xs font-semibold tabular active:scale-95 transition">+5 000</button>
+              </div>
+              <button onclick="openEditModal('${item.id}')" class="px-2.5 py-1.5 rounded-lg bg-slate-800/60 hover:bg-slate-700 text-slate-300 text-xs font-medium transition">
+                Изменить
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderColorPicker() {
+      document.getElementById('color-picker').innerHTML = COLORS.map(c => `
+        <button
+          type="button"
+          onclick="selectedColor='${c}'; renderColorPicker();"
+          class="w-8 h-8 rounded-full transition ${selectedColor === c ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110' : 'opacity-70 hover:opacity-100'}"
+          style="background:${c}"
+        ></button>
+      `).join('');
+    }
+
+    function setAmountMode(mode) {
+      amountMode = mode;
+      const tabSet = document.getElementById('tab-set');
+      const tabDelta = document.getElementById('tab-delta');
+      const label = document.getElementById('amount-label');
+      const input = document.getElementById('input-amount');
+      const hint = document.getElementById('delta-hint');
+
+      const activeCls = 'bg-slate-700 text-white';
+      const idleCls = 'text-slate-400';
+
+      if (mode === 'set') {
+        tabSet.className = `py-2 rounded-lg text-xs font-semibold transition ${activeCls}`;
+        tabDelta.className = `py-2 rounded-lg text-xs font-semibold transition ${idleCls}`;
+        label.textContent = 'Итоговая сумма задачи (₽)';
+        hint.classList.add('hidden');
+        const current = items.find(i => i.id === editingId);
+        input.value = current ? (current.amount_kopecks / 100) : '';
+        input.placeholder = '20000';
+      } else {
+        tabSet.className = `py-2 rounded-lg text-xs font-semibold transition ${idleCls}`;
+        tabDelta.className = `py-2 rounded-lg text-xs font-semibold transition ${activeCls}`;
+        label.textContent = 'Изменить на сумму (₽)';
+        hint.classList.remove('hidden');
+        input.value = '';
+        input.placeholder = '+5000 или -2500';
+      }
+      input.focus();
+    }
+
+    function openCreateModal() {
+      haptic('light');
+      editingId = null;
+      selectedColor = COLORS[items.length % COLORS.length];
+      document.getElementById('modal-title').textContent = 'Новая задача';
+      document.getElementById('input-name').value = '';
+      document.getElementById('input-amount').value = '';
+      document.getElementById('mode-switch').classList.add('hidden');
+      document.getElementById('delta-hint').classList.add('hidden');
+      document.getElementById('amount-label').textContent = 'Сумма (₽)';
+      document.getElementById('btn-delete').classList.add('hidden');
+      amountMode = 'set';
+      renderColorPicker();
+      document.getElementById('modal-overlay').classList.remove('hidden');
+      setTimeout(() => document.getElementById('input-name').focus(), 80);
+    }
+
+    function openEditModal(id) {
+      haptic('light');
+      const item = items.find(i => i.id === id);
+      if (!item) return;
+      editingId = id;
+      selectedColor = item.color;
+      document.getElementById('modal-title').textContent = 'Редактировать задачу';
+      document.getElementById('input-name').value = item.name;
+      document.getElementById('mode-switch').classList.remove('hidden');
+      document.getElementById('btn-delete').classList.remove('hidden');
+      renderColorPicker();
+      setAmountMode('set');
+      document.getElementById('modal-overlay').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('modal-overlay').classList.add('hidden');
+    }
+
+    async function persistBucket(bucket) {
+      await storage.setItem(BUCKET_PREFIX + bucket.id, JSON.stringify(bucket));
+    }
+
+    async function quickDelta(id, deltaKopecks) {
+      const item = items.find(i => i.id === id);
+      if (!item) return;
+      haptic('medium');
+      const prev = item.amount_kopecks;
+      item.amount_kopecks = Math.max(0, item.amount_kopecks + deltaKopecks);
+      render(); // Оптимистичное обновление UI без задержки
+      try {
+        await persistBucket(item);
+      } catch (e) {
+        item.amount_kopecks = prev;
+        render();
+        showToast('Не удалось сохранить в облако Telegram');
+      }
+    }
+
+    async function saveModal() {
+      const name = document.getElementById('input-name').value.trim();
+      const rawAmount = document.getElementById('input-amount').value.trim();
+      if (!name) return showToast('Введите название задачи');
