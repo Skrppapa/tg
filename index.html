@@ -512,3 +512,138 @@
       const name = document.getElementById('input-name').value.trim();
       const rawAmount = document.getElementById('input-amount').value.trim();
       if (!name) return showToast('Введите название задачи');
+
+      const kopecks = parseRubToKopecks(rawAmount || '0');
+      if (kopecks === null) return showToast('Некорректный формат суммы');
+
+      try {
+        haptic('medium');
+        if (editingId === null) {
+          if (kopecks < 0) return showToast('Сумма не может быть отрицательной');
+          const newBucket = {
+            id: String(Date.now()),
+            name,
+            amount_kopecks: kopecks,
+            color: selectedColor,
+            created_at: Date.now(),
+          };
+          items.push(newBucket);
+          closeModal();
+          render();
+          await persistBucket(newBucket);
+        } else {
+          const item = items.find(i => i.id === editingId);
+          if (!item) return;
+          const nextAmount = amountMode === 'delta'
+            ? Math.max(0, item.amount_kopecks + kopecks)
+            : kopecks;
+          if (nextAmount < 0) return showToast('Сумма не может быть отрицательной');
+
+          item.name = name;
+          item.amount_kopecks = nextAmount;
+          item.color = selectedColor;
+          closeModal();
+          render();
+          await persistBucket(item);
+        }
+      } catch (e) {
+        showToast('Ошибка сохранения данных');
+      }
+    }
+
+    async function deleteCurrentBucket() {
+      if (editingId === null) return;
+      haptic('heavy');
+      const targetId = editingId;
+      const backup = [...items];
+      items = items.filter(i => i.id !== targetId);
+      closeModal();
+      render();
+      try {
+        await storage.removeItem(BUCKET_PREFIX + targetId);
+      } catch (e) {
+        items = backup;
+        render();
+        showToast('Не удалось удалить задачу');
+      }
+    }
+
+    // Сверка баланса банка
+    function openBankModal() {
+      haptic('light');
+      const input = document.getElementById('input-bank-balance');
+      input.value = bankBalanceKopecks !== null ? (bankBalanceKopecks / 100) : '';
+      document.getElementById('bank-modal').classList.remove('hidden');
+      setTimeout(() => input.focus(), 80);
+    }
+
+    function closeBankModal() {
+      document.getElementById('bank-modal').classList.add('hidden');
+    }
+
+    async function saveBankBalance() {
+      const raw = document.getElementById('input-bank-balance').value.trim();
+      if (!raw) return clearBankBalance();
+      const kopecks = parseRubToKopecks(raw);
+      if (kopecks === null || kopecks < 0) return showToast('Введите корректную сумму');
+      bankBalanceKopecks = kopecks;
+      closeBankModal();
+      render();
+      try {
+        await storage.setItem(BANK_KEY, String(kopecks));
+      } catch (e) {
+        showToast('Не удалось сохранить баланс');
+      }
+    }
+
+    async function clearBankBalance() {
+      bankBalanceKopecks = null;
+      closeBankModal();
+      render();
+      try {
+        await storage.removeItem(BANK_KEY);
+      } catch (e) {
+        showToast('Не удалось сбросить баланс');
+      }
+    }
+
+    // Первичная загрузка
+    async function init() {
+      const badge = document.getElementById('storage-badge');
+      badge.textContent = isCloudAvailable ? 'TG Cloud' : 'Локально';
+      if (isCloudAvailable) {
+        badge.classList.replace('text-slate-400', 'text-emerald-400');
+      }
+
+      try {
+        const allKeys = await storage.getKeys();
+        const relevantKeys = allKeys.filter(k => k.startsWith(BUCKET_PREFIX) || k === BANK_KEY);
+        const data = await storage.getItems(relevantKeys);
+
+        const loaded = [];
+        for (const [key, raw] of Object.entries(data)) {
+          if (key === BANK_KEY && raw !== '') {
+            const parsed = Number(raw);
+            if (Number.isFinite(parsed)) bankBalanceKopecks = parsed;
+          } else if (key.startsWith(BUCKET_PREFIX) && raw) {
+            try {
+              const obj = JSON.parse(raw);
+              if (obj && obj.id && typeof obj.amount_kopecks === 'number') {
+                loaded.push(obj);
+              }
+            } catch (_) { /* пропускаем повреждённый ключ */ }
+          }
+        }
+        items = loaded.sort((a, b) => (a.created_at || 0) - (b.created_at || 0));
+      } catch (e) {
+        showToast('Ошибка загрузки из облака');
+      } finally {
+        document.getElementById('loading-state').classList.add('hidden');
+        render();
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
